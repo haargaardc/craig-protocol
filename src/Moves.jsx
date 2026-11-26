@@ -66,6 +66,8 @@ const fmtT = (s) => {
 };
 const DEFAULT_CATS = ["Mobility", "Core", "Upper body", "Lower body", "Kettlebell", "TRX", "Conditioning", "Physio / rehab"];
 const allCats = (clips) => [...new Set([...DEFAULT_CATS, ...clips.map((c) => c.category).filter(Boolean)])];
+// Body areas a move helps with — used to pick moves by what needs attention today.
+export const AREAS = ["Neck", "Shoulders", "Upper back", "Lower back", "Hips", "Knees", "Ankles & feet", "Wrists & elbows", "Core", "Full body"];
 const hostOf = (link) => {
   try { return new URL(link).hostname.replace(/^www\./, ""); } catch { return "post"; }
 };
@@ -101,6 +103,24 @@ const H = { fontFamily: "'Barlow Condensed'", fontWeight: 700 };
 const panel = { background: C.panel, border: `1px solid ${C.line}` };
 const field = { background: C.deep, border: `1px solid ${C.line}`, color: C.foam };
 const stop = (e) => e.stopPropagation(); // keep swipes inside overlays from switching tabs
+
+// ---------- Tap-to-toggle body-area chips ----------
+function AreaChips({ value = [], onChange }) {
+  return (
+    <div className="flex flex-wrap gap-1.5">
+      {AREAS.map((a) => {
+        const on = value.includes(a);
+        return (
+          <button key={a} type="button" onClick={() => onChange(on ? value.filter((x) => x !== a) : [...value, a])}
+            className="text-xs px-3 py-1.5 rounded-full"
+            style={{ background: on ? C.sea : "transparent", color: on ? C.deep : C.mist, border: `1px solid ${on ? C.sea : C.line}`, fontWeight: on ? 600 : 400 }}>
+            {a}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
 
 // ---------- A video that repeats one slice of itself ----------
 function SegmentVideo({ src, start = 0, end = null, muted = true, style }) {
@@ -277,7 +297,7 @@ function Importer({ clips, onAdd, onClose }) {
   const [now, setNow] = useState(0);
   const [dur, setDur] = useState(0);
   const [preview, setPreview] = useState(false);
-  const [form, setForm] = useState({ name: "", category: DEFAULT_CATS[0], newCat: "", dose: "", cue: "" });
+  const [form, setForm] = useState({ name: "", category: DEFAULT_CATS[0], newCat: "", dose: "", cue: "", areas: [] });
   const [added, setAdded] = useState([]);
   const vref = useRef(null);
   const fileRef = useRef(null);
@@ -336,7 +356,7 @@ function Importer({ clips, onAdd, onClose }) {
   const saveClip = () => {
     if (!canSave) return;
     const clip = {
-      id: uid(), name: form.name.trim(), category, dose: form.dose.trim(), cue: form.cue.trim(),
+      id: uid(), name: form.name.trim(), category, dose: form.dose.trim(), cue: form.cue.trim(), areas: form.areas || [],
       link: safeLink(link), videoId: video ? video.id : null,
       start: video ? start : 0, end: video ? end : null, added: Date.now(),
     };
@@ -436,6 +456,10 @@ function Importer({ clips, onAdd, onClose }) {
             <input value={form.newCat} onChange={(e) => setForm({ ...form, newCat: e.target.value })} placeholder="New category name"
               className="w-full px-4 py-3 rounded-xl text-sm outline-none" style={field} />
           )}
+          <div>
+            <div className="text-xs mb-1.5" style={{ color: C.mist }}>Helps with (optional)</div>
+            <AreaChips value={form.areas} onChange={(areas) => setForm({ ...form, areas })} />
+          </div>
           <input value={form.cue} onChange={(e) => setForm({ ...form, cue: e.target.value })} placeholder="Cue to remember (optional)"
             className="w-full px-4 py-3 rounded-xl text-sm outline-none" style={field} />
           <button onClick={saveClip} disabled={!canSave} className="w-full py-3.5 rounded-xl text-base tracking-[0.15em]"
@@ -473,11 +497,13 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
   const [open, setOpen] = useState(null);       // clip id expanded
   const [confirm, setConfirm] = useState(null); // id awaiting a 2nd tap
   const [draft, setDraft] = useState(null);     // workout being built/edited
+  const [need, setNeed] = useState([]);         // body areas to focus on while building a workout
   const stateRef = useRef(state);
   stateRef.current = state;
 
   const cats = allCats(clips).filter((c) => clips.some((x) => x.category === c));
   const byId = (id) => clips.find((c) => c.id === id);
+  const pool = need.length ? clips.filter((c) => (c.areas || []).some((a) => need.includes(a))) : [];
 
   const addClip = (clip) => {
     const s = stateRef.current;
@@ -543,6 +569,7 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
                 <div>
                   <div className="text-base font-semibold">{c.name}</div>
                   <div className="text-sm" style={{ color: C.sea }}>{c.dose || "—"} <span style={{ color: C.mist }}>· {c.videoId ? `video ${fmtT(c.end - c.start)}` : "link only"}</span></div>
+                  {c.areas && c.areas.length > 0 && <div className="text-xs" style={{ color: C.sand }}>{c.areas.join(" · ")}</div>}
                 </div>
                 <span className="text-xl" style={{ color: C.mist }}>{open === c.id ? "−" : "+"}</span>
               </button>
@@ -563,6 +590,8 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
                   </div>
                   <input defaultValue={c.cue} placeholder="Cue" onBlur={(e) => e.target.value !== c.cue && updateClip(c.id, { cue: e.target.value.trim() })}
                     className="w-full px-3 py-2 rounded-lg text-sm outline-none" style={field} />
+                  <div className="text-xs" style={{ color: C.mist }}>Helps with</div>
+                  <AreaChips value={c.areas || []} onChange={(areas) => updateClip(c.id, { areas })} />
                   <button onClick={() => (confirm === c.id ? deleteClip(c) : setConfirm(c.id))} className="text-xs" style={{ color: confirm === c.id ? C.alert : C.mist }}>
                     {confirm === c.id ? "Tap again to delete this move" : "Delete move"}
                   </button>
@@ -615,9 +644,28 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
                 </div>
               );
             })}
+            <div className="text-xs pt-1" style={{ color: C.mist }}>What needs attention today?</div>
+            <AreaChips value={need} onChange={setNeed} />
+            {need.length > 0 && pool.length === 0 && (
+              <p className="text-xs" style={{ color: C.sand }}>No moves tagged for that yet. Open a move in the library above and set what it helps with.</p>
+            )}
+            {pool.map((c) => {
+              const inIt = draft.items.includes(c.id);
+              return (
+                <button key={c.id} onClick={() => !inIt && setDraft({ ...draft, items: [...draft.items, c.id] })}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-sm text-left"
+                  style={{ background: C.panel, border: `1px solid ${inIt ? C.sea : C.line}` }}>
+                  <span>
+                    {c.name} <span style={{ color: C.sea }}>{c.dose}</span>
+                    <span className="block text-xs" style={{ color: C.mist }}>{(c.areas || []).filter((a) => need.includes(a)).join(" · ")}</span>
+                  </span>
+                  <span className="shrink-0 pl-2" style={{ color: inIt ? C.sea : C.mist }}>{inIt ? "✓ added" : "＋ add"}</span>
+                </button>
+              );
+            })}
             <select value="" onChange={(e) => e.target.value && setDraft({ ...draft, items: [...draft.items, e.target.value] })}
               className="w-full px-3 py-2.5 rounded-lg text-sm outline-none" style={{ ...field, background: C.panel }}>
-              <option value="">＋ Add a move…</option>
+              <option value="">{need.length ? "＋ Add any other move…" : "＋ Add a move…"}</option>
               {clips.map((c) => <option key={c.id} value={c.id}>{c.category} — {c.name}</option>)}
             </select>
             <div className="flex gap-2 items-center">
