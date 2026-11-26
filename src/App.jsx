@@ -1,16 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 
-// ---------- Design tokens ----------
-const C = {
-  deep: "#0A1826",
-  panel: "#122436",
-  line: "#1E3A52",
-  foam: "#F2F6F7",
-  mist: "#8FA8BC",
-  sea: "#39C4B6",
-  sand: "#E4D5B8",
-  alert: "#F2795C",
-};
+import { C } from "./theme.js";
+import { MovesTab, LoopPlayer, resolveDay } from "./Moves.jsx";
 
 const FONT = `@import url('https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=Inter:wght@400;500;600&display=swap');`;
 
@@ -203,6 +194,9 @@ const DEFAULT_STATE = {
   roadWorkout: null, // {date, name, format, exercises:[{name,dose,cue}]}
   health: null,      // {updated, days:[{date, steps, sleepHrs, rhr, weightKg, activeKcal}]}
   blood: [],         // [{id, date, markers:[{name,value,unit,flag}], summary}]
+  clips: [],        // exercise library: [{id,name,category,dose,cue,link,videoId,start,end}] — see Moves.jsx
+  workouts: [],     // own workouts: [{id,name,items:[clipId]}]
+  dayPlan: {},      // edited rotation days: {A:[{t:"b"|"c",id}]} — absent = built-in list
   bloodDraft: "",    // transcribed lab text, page by page, awaiting review + save
 };
 
@@ -354,11 +348,12 @@ export default function App() {
   const [mealText, setMealText] = useState("");
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [waistOpen, setWaistOpen] = useState(false);
+  const [player, setPlayer] = useState(null); // loop player: {title, items, index, finish?}
   const [showExercises, setShowExercises] = useState(false); // once done, exercises fold away
   const mic = useDictation();
   const touchRef = useRef(null);
 
-  const TAB_ORDER = ["today", "fuel", "me", "target"];
+  const TAB_ORDER = ["today", "moves", "fuel", "me", "target"];
   const onTouchStart = (e) => {
     touchRef.current = { x: e.touches[0].clientX, y: e.touches[0].clientY };
   };
@@ -440,10 +435,12 @@ export default function App() {
   const doneToday = state.completed.find((c) => c.date === t);
   const nextDayKey = CYCLE[state.completed.length % 3];
   const day = DAYS[doneToday ? doneToday.day : nextDayKey];
+  const roadToday = state.roadWorkout && state.roadWorkout.date === t ? state.roadWorkout : null;
+  const dayEx = resolveDay(state, day.key, DAYS); // built-in list, or the edited one from Moves
+  const todayEx = roadToday ? roadToday.exercises : dayEx;
   const foodToday = state.food[t] || [];
   const kcal = foodToday.reduce((s, f) => s + (f.kcal || 0), 0);
   const protein = foodToday.reduce((s, f) => s + (f.protein || 0), 0);
-  const roadToday = state.roadWorkout && state.roadWorkout.date === t ? state.roadWorkout : null;
 
   const streak = (() => {
     const dates = new Set(state.completed.map((c) => c.date));
@@ -931,6 +928,7 @@ export default function App() {
 
       <nav className="flex gap-1 px-3 py-3">
         <TabBtn id="today" label="TODAY" />
+        <TabBtn id="moves" label="MOVES" />
         <TabBtn id="fuel" label="FUEL" />
         <TabBtn id="me" label="ME" />
         <TabBtn id="target" label="TARGET" />
@@ -969,7 +967,7 @@ export default function App() {
             </button>
           )}
 
-          {(!doneToday || showExercises) && (roadToday ? roadToday.exercises : day.exercises).map((ex, i) => (
+          {(!doneToday || showExercises) && todayEx.map((ex, i) => (
             <section key={i} className="rounded-2xl overflow-hidden" style={{ background: C.panel, border: `1px solid ${C.line}` }}>
               <button className="w-full flex items-center justify-between px-5 py-4 text-left" onClick={() => setOpenEx(openEx === i ? null : i)}>
                 <div>
@@ -986,12 +984,22 @@ export default function App() {
                   <p className="text-sm leading-relaxed">{ex.cue}</p>
                   <a href={ex.video || yt(ex.name + " exercise technique")} target="_blank" rel="noreferrer"
                      className="inline-block mt-3 text-xs tracking-[0.15em] px-3 py-2 rounded-lg"
-                     style={{ border: `1px solid ${C.sea}`, color: C.sea, fontWeight: 600 }}>▶ WATCH DEMO</a>
+                     style={{ border: `1px solid ${C.sea}`, color: C.sea, fontWeight: 600 }}>{ex.clip && ex.clip.link ? "OPEN POST ↗" : "▶ WATCH DEMO"}</a>
+                  <button onClick={() => setPlayer({ title: roadToday ? roadToday.name : day.name, items: todayEx, index: i, finish: !doneToday })}
+                     className="inline-block mt-3 ml-2 text-xs tracking-[0.15em] px-3 py-2 rounded-lg"
+                     style={{ background: C.sea, color: C.deep, fontWeight: 600 }}>↻ LOOP FROM HERE</button>
                 </div>
               )}
             </section>
           ))}
 
+          {!doneToday && (
+            <button onClick={() => setPlayer({ title: roadToday ? roadToday.name : day.name, items: todayEx, index: 0, finish: true })}
+              className="w-full py-4 rounded-2xl text-lg tracking-[0.2em]"
+              style={{ border: `1px solid ${C.sea}`, color: C.sea, fontFamily: "'Barlow Condensed'", fontWeight: 700 }}>
+              ▶ START — LOOP EACH MOVE
+            </button>
+          )}
           {!doneToday && (
             <button onClick={completeWorkout} className="w-full py-4 rounded-2xl text-lg tracking-[0.2em]"
               style={{ background: C.sea, color: C.deep, fontFamily: "'Barlow Condensed'", fontWeight: 700 }}>
@@ -1077,6 +1085,19 @@ export default function App() {
           </section>
 
         </main>
+      )}
+
+      {/* ---------- MOVES ---------- */}
+      {tab === "moves" && (
+        <MovesTab state={state} save={save} DAYS={DAYS}
+          onPlay={(title, items, index) => setPlayer({ title, items, index, finish: false })} />
+      )}
+
+      {player && (
+        <LoopPlayer title={player.title} items={player.items} startIndex={player.index} illus={roadToday ? {} : ILLUS}
+          onClose={() => setPlayer(null)}
+          finishLabel={player.finish ? "DONE ✓" : "FINISH"}
+          onFinish={() => { if (player.finish) completeWorkout(); setPlayer(null); }} />
       )}
 
       {/* ---------- FUEL ---------- */}
