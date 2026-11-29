@@ -96,6 +96,66 @@ const safeLink = (link) => {
   return /^https?:\/\//i.test(l) ? l : "https://" + l;
 };
 
+// ---------- Ready-made moves from the computer's video files ----------
+// A file named like "04_pelvic-tilt_2_kneeling-tabletop-bridge.mp4" is one
+// exercise already: set number, set name, order within the set, move name.
+// Each new file becomes a move that loops the whole video, and each set of
+// two or more becomes a workout. A file is only ever added once, so a move
+// you delete stays deleted.
+const words = (t) => {
+  const w = t.replace(/[-_]+/g, " ").replace(/(\d) (\d)/g, "$1/$2").trim();
+  return (w.charAt(0).toUpperCase() + w.slice(1)).replace(/^Kb\b/, "KB");
+};
+const parseFile = (file) => {
+  const base = file.replace(/\.[^.]+$/, "");
+  const m = base.match(/^(\d+)_([^_]+)_(?:(\d+)_)?(.+)$/);
+  if (!m) return { set: null, group: "", order: 1, name: words(base) };
+  return { set: m[1] + "_" + m[2], group: words(m[2]), order: Number(m[3] || 1), name: words(m[4]) };
+};
+const guessCategory = (file) => {
+  const f = file.toLowerCase();
+  if (/lower-back/.test(f)) return "Physio / rehab";
+  if (/(^|_)kb-|kettlebell/.test(f)) return "Kettlebell";
+  return "Mobility";
+};
+const guessAreas = (file) => {
+  const f = file.toLowerCase();
+  const out = [];
+  if (/lower-back|hyper/.test(f)) out.push("Lower back");
+  if (/hip|pelvic|90-90|adductor|frog|lunge|glute|couch|desk-mobility/.test(f)) out.push("Hips");
+  if (/abs|core|oblique|woodchop|sit-up|knee-raise/.test(f)) out.push("Core");
+  if (/halo|overhead|pullover/.test(f)) out.push("Shoulders");
+  if (/swing|emom|50-reps/.test(f) && !out.length) out.push("Full body");
+  return out;
+};
+const seedSharedMoves = (s) => {
+  const done = s.seededFiles || [];
+  const clips = s.clips || [];
+  const fresh = SHARED.filter((f) => !done.includes(f.file) && !clips.some((c) => c.file === f.file));
+  if (!fresh.length) return null;
+  const made = fresh.map((f, i) => ({
+    p: parseFile(f.file),
+    clip: {
+      id: uid() + i, name: parseFile(f.file).name, category: guessCategory(f.file), dose: "", cue: "", areas: guessAreas(f.file),
+      link: "", videoId: null, file: f.file, start: 0, end: null, added: Date.now(),
+    },
+  }));
+  const sets = {};
+  made.forEach(({ p, clip }) => {
+    if (!p.set) return;
+    if (!sets[p.set]) sets[p.set] = { name: p.group, items: [] };
+    sets[p.set].items.push({ order: p.order, id: clip.id });
+  });
+  const newWorkouts = Object.keys(sets).sort().map((k) => sets[k]).filter((g) => g.items.length > 1)
+    .map((g, i) => ({ id: uid() + "w" + i, name: g.name, items: g.items.sort((x, y) => x.order - y.order).map((x) => x.id) }));
+  return {
+    ...s,
+    clips: [...clips, ...made.map((m) => m.clip)],
+    workouts: [...(s.workouts || []), ...newWorkouts],
+    seededFiles: [...new Set([...done, ...SHARED.map((f) => f.file)])],
+  };
+};
+
 // A library clip in the same shape as a built-in exercise.
 export const clipToExercise = (c, dose) => ({
   id: "clip-" + c.id, name: c.name, dose: dose || c.dose || "", cue: c.cue || "", video: c.link || null, clip: c,
@@ -545,6 +605,12 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
   const stateRef = useRef(state);
   stateRef.current = state;
 
+  // New video files from the computer become moves (and sets become workouts).
+  useEffect(() => {
+    const next = seedSharedMoves(stateRef.current);
+    if (next) { stateRef.current = next; save(next); }
+  }, []);
+
   const cats = allCats(clips).filter((c) => clips.some((x) => x.category === c));
   const byId = (id) => clips.find((c) => c.id === id);
   const pool = need.length ? clips.filter((c) => (c.areas || []).some((a) => need.includes(a))) : [];
@@ -612,7 +678,7 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
               <button className="w-full flex items-center justify-between px-5 py-3 text-left" onClick={() => { setOpen(open === c.id ? null : c.id); setConfirm(null); }}>
                 <div>
                   <div className="text-base font-semibold">{c.name}</div>
-                  <div className="text-sm" style={{ color: C.sea }}>{c.dose || "—"} <span style={{ color: C.mist }}>· {c.videoId || c.file ? `video ${fmtT(c.end - c.start)}` : "link only"}</span></div>
+                  <div className="text-sm" style={{ color: C.sea }}>{c.dose || "—"} <span style={{ color: C.mist }}>· {c.videoId || c.file ? (c.end == null ? "full video" : `video ${fmtT(c.end - c.start)}`) : "link only"}</span></div>
                   {c.areas && c.areas.length > 0 && <div className="text-xs" style={{ color: C.sand }}>{c.areas.join(" · ")}</div>}
                 </div>
                 <span className="text-xl" style={{ color: C.mist }}>{open === c.id ? "−" : "+"}</span>
