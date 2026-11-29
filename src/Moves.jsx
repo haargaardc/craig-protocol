@@ -57,6 +57,25 @@ function useVideoUrl(videoId) {
   return v;
 }
 
+// ---------- Videos added from the computer ----------
+// Any video file dropped into src/moves/ is published with the app, so it
+// shows up on every device (and is publicly downloadable). Clips cut from
+// one of these store the file name in `clip.file` instead of a `videoId`.
+const SHARED_URLS = import.meta.glob("./moves/*.{mp4,m4v,mov,webm,MP4,M4V,MOV,WEBM}", { eager: true, query: "?url", import: "default" });
+const SHARED = Object.keys(SHARED_URLS)
+  .map((k) => ({ file: k.replace("./moves/", ""), url: SHARED_URLS[k] }))
+  .sort((x, y) => x.file.localeCompare(y.file));
+const sharedUrl = (file) => { const f = SHARED.find((x) => x.file === file); return f ? f.url : null; };
+const prettyFile = (file) => file.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " ");
+
+// The playable video for a clip: a shared file if it has one, otherwise
+// the copy stored on this device.
+function useClipVideo(clip) {
+  const shared = clip && clip.file ? sharedUrl(clip.file) : null;
+  const local = useVideoUrl(!shared && clip ? clip.videoId : null);
+  return shared ? { url: shared, status: "ok" } : local;
+}
+
 // ---------- Helpers ----------
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const fmtT = (s) => {
@@ -181,7 +200,7 @@ export function LoopPlayer({ title, items, startIndex = 0, illus = {}, onClose, 
   const [muted, setMuted] = useState(true);
   const ex = items[i];
   const clip = ex.clip || null;
-  const vid = useVideoUrl(clip ? clip.videoId : null);
+  const vid = useClipVideo(clip);
 
   // Keep the screen awake while training (where the browser supports it).
   useEffect(() => {
@@ -244,7 +263,7 @@ export function LoopPlayer({ title, items, startIndex = 0, illus = {}, onClose, 
         ) : (
           <div className="text-center px-6">
             <div className="text-sm mb-3" style={{ color: C.mist }}>
-              {clip && clip.videoId ? "The video for this move isn't on this device." : "No video saved for this move."}
+              {clip && clip.file ? "This video is no longer in the app." : clip && clip.videoId ? "The video for this move isn't on this device." : "No video saved for this move."}
             </div>
             {link && (
               <a href={link} target="_blank" rel="noreferrer" className="inline-block text-xs tracking-[0.15em] px-4 py-3 rounded-lg"
@@ -308,7 +327,7 @@ function Importer({ clips, onAdd, onClose }) {
   // Leaving without saving a single clip from a video: don't keep the file.
   useEffect(() => () => {
     const v = videoRef.current;
-    if (v) { URL.revokeObjectURL(v.url); if (!addedRef.current) delVideo(v.id).catch(() => {}); }
+    if (v && !v.shared) { URL.revokeObjectURL(v.url); if (!addedRef.current) delVideo(v.id).catch(() => {}); }
   }, []);
 
   // Preview: repeat the marked slice.
@@ -342,6 +361,12 @@ function Importer({ clips, onAdd, onClose }) {
     if (fileRef.current) fileRef.current.value = "";
   };
 
+  const pickShared = (f) => {
+    setErr(null); setPreview(false);
+    setVideo({ id: null, shared: true, file: f.file, url: f.url, name: f.file });
+    setStart(0); setEnd(null); setNow(0);
+  };
+
   const nudge = (which, d) => {
     setPreview(false);
     const clamp = (x) => Math.max(0, Math.min(dur || x, Math.round(x * 10) / 10));
@@ -357,7 +382,7 @@ function Importer({ clips, onAdd, onClose }) {
     if (!canSave) return;
     const clip = {
       id: uid(), name: form.name.trim(), category, dose: form.dose.trim(), cue: form.cue.trim(), areas: form.areas || [],
-      link: safeLink(link), videoId: video ? video.id : null,
+      link: safeLink(link), videoId: video && !video.shared ? video.id : null, file: video && video.shared ? video.file : null,
       start: video ? start : 0, end: video ? end : null, added: Date.now(),
     };
     onAdd(clip);
@@ -402,13 +427,32 @@ function Importer({ clips, onAdd, onClose }) {
             </button>
           )}
           {err && <p className="text-xs" style={{ color: C.alert }}>{err}</p>}
+          {SHARED.length > 0 && (!video || video.shared) && (
+            <div className="pt-1">
+              <div className="text-[10px] tracking-[0.25em] mb-2" style={{ color: C.mist }}>OR PICK ONE ADDED FROM YOUR COMPUTER</div>
+              <div className="space-y-1.5">
+                {SHARED.map((f) => {
+                  const n = clips.filter((x) => x.file === f.file).length;
+                  const on = video && video.file === f.file;
+                  return (
+                    <button key={f.file} onClick={() => pickShared(f)}
+                      className="w-full flex items-center justify-between px-3 py-2.5 rounded-lg text-sm text-left"
+                      style={{ background: C.deep, border: `1px solid ${on ? C.sea : C.line}`, color: C.foam }}>
+                      <span className="truncate pr-2">🎞 {prettyFile(f.file)}</span>
+                      <span className="shrink-0 text-xs" style={{ color: on ? C.sea : n ? C.sand : C.mist }}>{on ? "open" : n ? `${n} move${n > 1 ? "s" : ""}` : "not sliced"}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         {video && (
           <section className="rounded-2xl p-5 space-y-3" style={panel}>
             <div className="text-[10px] tracking-[0.25em]" style={{ color: C.mist }}>2 · MARK ONE EXERCISE</div>
             <div className="rounded-xl overflow-hidden" style={{ background: "#000" }}>
-              <video ref={vref} src={video.url} playsInline muted controls={!preview} preload="auto"
+              <video key={video.url} ref={vref} src={video.url} playsInline muted controls={!preview} preload="auto"
                 onLoadedMetadata={(e) => setDur(e.target.duration || 0)}
                 onTimeUpdate={(e) => setNow(e.target.currentTime)}
                 style={{ width: "100%", maxHeight: "46vh", objectFit: "contain", background: "#000" }} />
@@ -475,7 +519,7 @@ function Importer({ clips, onAdd, onClose }) {
             {added.map((c) => (
               <div key={c.id} className="flex items-center justify-between py-1.5 text-sm">
                 <span>{c.name} <span style={{ color: C.mist }}>· {c.category}</span></span>
-                <span style={{ color: C.sea }}>{c.videoId ? `${fmtT(c.start)}–${fmtT(c.end)}` : "link"}</span>
+                <span style={{ color: C.sea }}>{c.videoId || c.file ? `${fmtT(c.start)}–${fmtT(c.end)}` : "link"}</span>
               </div>
             ))}
             {video && <p className="text-xs mt-2" style={{ color: C.mist }}>Keep going: mark the next exercise in the same video, or tap Done.</p>}
@@ -568,7 +612,7 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
               <button className="w-full flex items-center justify-between px-5 py-3 text-left" onClick={() => { setOpen(open === c.id ? null : c.id); setConfirm(null); }}>
                 <div>
                   <div className="text-base font-semibold">{c.name}</div>
-                  <div className="text-sm" style={{ color: C.sea }}>{c.dose || "—"} <span style={{ color: C.mist }}>· {c.videoId ? `video ${fmtT(c.end - c.start)}` : "link only"}</span></div>
+                  <div className="text-sm" style={{ color: C.sea }}>{c.dose || "—"} <span style={{ color: C.mist }}>· {c.videoId || c.file ? `video ${fmtT(c.end - c.start)}` : "link only"}</span></div>
                   {c.areas && c.areas.length > 0 && <div className="text-xs" style={{ color: C.sand }}>{c.areas.join(" · ")}</div>}
                 </div>
                 <span className="text-xl" style={{ color: C.mist }}>{open === c.id ? "−" : "+"}</span>
@@ -725,7 +769,7 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
       </section>
 
       <p className="text-xs px-2 pb-2 leading-relaxed" style={{ color: C.mist }}>
-        Videos are stored on this phone only and are not part of the Export backup (names, reps, cut points and links are). They're for your own training — the credit stays with whoever made them.
+        Videos you pick from Photos are stored on this phone only and are not part of the Export backup (names, reps, cut points and links are). Videos added from your computer are published with the app. They're for your own training — the credit stays with whoever made them.
       </p>
 
       {importing && <Importer clips={clips} onAdd={addClip} onClose={() => setImporting(false)} />}
