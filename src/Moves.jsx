@@ -829,6 +829,17 @@ export function MovesTab({ state, save, DAYS, onPlay }) {
                   {clips.map((c) => <option key={c.id} value={c.id}>{c.category} — {c.name}</option>)}
                 </select>
               )}
+              {workouts.some((w) => w.items.some(byId)) && (
+                <select value="" onChange={(e) => {
+                  const w = workouts.find((x) => x.id === e.target.value);
+                  const ids = w ? w.items.filter(byId) : [];
+                  if (ids.length) setPlan(k, ids.map((id) => ({ t: "c", id })));
+                }}
+                  className="w-full mt-1 px-3 py-2.5 rounded-lg text-sm outline-none" style={field}>
+                  <option value="">⇄ Replace this day with one of your workouts…</option>
+                  {workouts.filter((w) => w.items.some(byId)).map((w) => <option key={w.id} value={w.id}>{w.name} ({w.items.filter(byId).length} moves)</option>)}
+                </select>
+              )}
             </div>
           );
         })}
